@@ -94,6 +94,11 @@ Opens the LevelTrack window. The window manages saved groups with `key`, `ticker
 `maxOffset`, shows the current quote-derived active level, and persists groups through the
 `Level Track` settings section under `Execution`.
 
+`maxOffset` is in points, like `Stop off` on the Level Order card. One point equals the
+instrument's tick size. A level is active when the absolute price difference is at most
+`maxOffset × tickSize`. For example, with a tick size of `0.25`, `maxOffset: 2` allows a price
+difference of up to `0.50` on either side of the level. Saved values are read as points.
+
 ### rm producingLineId:{id}
 
 ```text

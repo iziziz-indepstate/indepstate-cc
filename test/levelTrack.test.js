@@ -7,18 +7,30 @@ const {
 } = require('../app/services/levelTrack');
 
 (function testActiveLevelSelection() {
-  let res = computeActiveLevel({ levels: [95, 100, 110], maxOffset: 3, price: 101 });
-  assert.strictEqual(res.activeLevel, 100);
-  assert.strictEqual(res.distance, 1);
+  const group = { levels: [95, 100, 110], maxOffset: 2, tickSize: 0.25 };
+  for (const price of [99.50, 100.50]) {
+    const res = computeActiveLevel({ ...group, price });
+    assert.strictEqual(res.activeLevel, 100);
+    assert.strictEqual(res.distance, 0.5);
+  }
 
-  res = computeActiveLevel({ levels: [95, 100, 110], maxOffset: 0.5, price: 101 });
+  let res = computeActiveLevel({ ...group, price: 100.51 });
   assert.strictEqual(res.activeLevel, null);
   assert.strictEqual(res.nearestLevel, 100);
   assert.strictEqual(res.reason, 'No active level');
 
-  res = computeActiveLevel({ levels: ['bad', 0], maxOffset: 2, price: 101 });
+  res = computeActiveLevel({ ...group, levels: ['bad', 0], price: 101 });
   assert.strictEqual(res.activeLevel, null);
   assert.strictEqual(res.reason, 'No valid levels');
+})();
+
+(function testOffsetPrecision() {
+  const group = { levels: [100], tickSize: 0.01 };
+  assert.strictEqual(computeActiveLevel({ ...group, maxOffset: 1, price: 100.01 }).activeLevel, 100);
+  assert.strictEqual(computeActiveLevel({ ...group, maxOffset: 0.5, price: 100.005 }).activeLevel, 100);
+  assert.strictEqual(computeActiveLevel({ ...group, maxOffset: 0.5, price: 100.006 }).activeLevel, null);
+  assert.strictEqual(computeActiveLevel({ ...group, maxOffset: 0, price: 100 }).activeLevel, 100);
+  assert.strictEqual(computeActiveLevel({ ...group, maxOffset: 0, price: 100.00000000000001 }).activeLevel, null);
 })();
 
 (function testQuotePricePreference() {
@@ -57,6 +69,10 @@ async function testServiceResolverUsesFreshQuote() {
       async get(context, options) {
         calls.push({ context, options });
         return { provider: 'simulated', symbol: 'SPX', quote: { bid: 7508, ask: 7510 } };
+      },
+      resolveTickSize(context) {
+        assert.deepStrictEqual(context, { provider: 'simulated', symbol: 'SPX' });
+        return 0.5;
       }
     },
     clock: () => 123
@@ -95,11 +111,12 @@ async function testServiceSave() {
 }
 
 async function testNearestTrackedLevelProvider() {
+  let price = 103;
   const service = createLevelTrackService({
     config: {
       groups: [
-        { key: 'far', enabled: true, ticker: 'SPX', levels: [100], maxOffset: 10 },
-        { key: 'near', enabled: true, ticker: 'spx', levels: [104], maxOffset: 10 },
+        { key: 'far', enabled: true, ticker: 'SPX', levels: [102], maxOffset: 2 },
+        { key: 'near', enabled: true, ticker: 'spx', levels: [104], maxOffset: 2 },
         { key: 'disabled', enabled: false, ticker: 'SPX', levels: [105], maxOffset: 10 },
         { key: 'other', enabled: true, ticker: 'NDX', levels: [106], maxOffset: 10 }
       ]
@@ -107,16 +124,21 @@ async function testNearestTrackedLevelProvider() {
     instrumentInfo: {
       async get(context) {
         assert.strictEqual(String(context.ticker).toUpperCase(), 'SPX');
-        return { provider: 'simulated', quote: { bid: 102, ask: 104 } };
-      }
+        return { provider: 'simulated', quote: { price } };
+      },
+      resolveTickSize: () => 0.25
     }
   });
 
+  const inactive = await service.resolveNearestTrackedLevel({ ticker: 'SPX', placeholder: 'nearestTrackedLevel' });
+  assert.strictEqual(inactive.ok, false);
+  assert.strictEqual(service.getState('near').status, 'inactive');
+  price = 103.5;
   const res = await service.resolveNearestTrackedLevel({ ticker: 'SPX', placeholder: 'nearestTrackedLevel' });
   assert.strictEqual(res.ok, true);
   assert.strictEqual(res.level, 104);
   assert.strictEqual(res.source.key, 'near');
-  assert.strictEqual(res.source.distance, 1);
+  assert.strictEqual(res.source.distance, 0.5);
 }
 
 async function testNearestTrackedLevelNoActive() {
@@ -129,7 +151,8 @@ async function testNearestTrackedLevelNoActive() {
     instrumentInfo: {
       async get() {
         return { provider: 'simulated', quote: { bid: 109, ask: 111 } };
-      }
+      },
+      resolveTickSize: () => 1
     }
   });
 
@@ -182,11 +205,12 @@ function testSnapshotSelection() {
 async function testInvalidationAndFailures() {
   let fail = false;
   let missing = false;
+  let tickSize = 1;
   const config = { groups: [{ key: 'a', ticker: 'SPX', levels: [100], maxOffset: 5 }] };
   const service = createLevelTrackService({ config, instrumentInfo: { async get() {
     if (fail) throw new Error('offline');
     return { quote: missing ? {} : { price: 101 } };
-  } } });
+  }, resolveTickSize: () => tickSize } });
   await service.refreshGroup('a');
   assert.strictEqual(service.getState('a').activeLevel, 100);
   fail = true;
@@ -200,6 +224,12 @@ async function testInvalidationAndFailures() {
   assert.strictEqual(service.getState('a').activeLevel, null);
   assert.strictEqual(service.getState('a').reason, 'No quote price');
   missing = false;
+  tickSize = undefined;
+  const noTick = await service.refreshGroup('a');
+  assert.strictEqual(noTick.ok, false);
+  assert.strictEqual(noTick.state.activeLevel, null);
+  assert.strictEqual(noTick.state.reason, 'No valid tick size');
+  tickSize = 1;
   await service.refreshGroup('a');
   service.configure({ groups: [{ ...config.groups[0], levels: [110] }] });
   assert.strictEqual(service.getState('a').activeLevel, null);

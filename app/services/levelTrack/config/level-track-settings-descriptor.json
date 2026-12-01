@@ -37,7 +37,7 @@
         },
         "maxOffset": {
           "type": "number",
-          "description": "Maximum absolute distance from a level"
+          "description": "Maximum distance from a level in points (one point equals the instrument's tick size)"
         }
       }
     }

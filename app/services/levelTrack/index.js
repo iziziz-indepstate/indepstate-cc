@@ -67,7 +67,7 @@ function pickQuotePrice(quote = {}) {
   return null;
 }
 
-function computeActiveLevel({ levels, maxOffset, price }) {
+function computeActiveLevel({ levels, maxOffset, price, tickSize }) {
   const numericPrice = parseNumber(price);
   const numericOffset = parseNumber(maxOffset);
   const normalizedLevels = normalizeLevels(levels);
@@ -80,16 +80,24 @@ function computeActiveLevel({ levels, maxOffset, price }) {
   if (!Number.isFinite(numericOffset) || numericOffset < 0) {
     return { activeLevel: null, distance: null, reason: 'Invalid max offset' };
   }
+  if (!Number.isFinite(tickSize) || tickSize <= 0) {
+    return { activeLevel: null, distance: null, reason: 'No valid tick size' };
+  }
   let nearest = null;
   for (const level of normalizedLevels) {
     const distance = Math.abs(numericPrice - level);
     if (!nearest || distance < nearest.distance) nearest = { level, distance };
   }
-  if (!nearest || nearest.distance > numericOffset) {
+  const maxPriceDistance = numericOffset * tickSize;
+  // Subtracting prices can leave an exact boundary slightly beyond the limit.
+  const roundingError = maxPriceDistance > 0
+    ? Number.EPSILON * Math.max(Math.abs(numericPrice), Math.abs(nearest.level))
+    : 0;
+  if (nearest.distance - maxPriceDistance > roundingError) {
     return {
       activeLevel: null,
-      distance: nearest ? nearest.distance : null,
-      nearestLevel: nearest ? nearest.level : null,
+      distance: nearest.distance,
+      nearestLevel: nearest.level,
       reason: 'No active level'
     };
   }
@@ -175,6 +183,7 @@ function createLevelTrackService({
       return { ok: false, error: 'LevelTrack group is disabled', state };
     }
     let quoteSnapshot;
+    let tickSize;
     let failure;
     try {
       if (!instrumentInfo || typeof instrumentInfo.get !== 'function') throw new Error('Instrument info service is not available');
@@ -182,6 +191,10 @@ function createLevelTrackService({
         { ticker: group.ticker, symbol: group.ticker },
         { forceQuote: true, timeoutMs: cfg.timeoutMs }
       );
+      tickSize = instrumentInfo.resolveTickSize?.({
+        provider: quoteSnapshot?.provider,
+        symbol: group.ticker
+      });
     } catch (err) {
       failure = err?.message || String(err);
     }
@@ -195,7 +208,7 @@ function createLevelTrackService({
     }
 
     const price = pickQuotePrice(quoteSnapshot?.quote);
-    const active = computeActiveLevel({ levels: group.levels, maxOffset: group.maxOffset, price });
+    const active = computeActiveLevel({ levels: group.levels, maxOffset: group.maxOffset, price, tickSize });
     const ok = Number.isFinite(active.activeLevel);
     const state = {
       key: group.key,
