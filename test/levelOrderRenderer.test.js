@@ -120,18 +120,18 @@ async function run() {
   assert.strictEqual(placeholderCard.querySelector('.level-order-line input.level').value, 'nearestTrackedLevel');
   assert.strictEqual(placeholderButtons[0].disabled, false);
   const indicator = placeholderCard.querySelector('.card__tracked-level');
-  assert.strictEqual(indicator.textContent, '101.00 · 99');
+  assert.strictEqual(indicator.textContent, '101.00 · 99 · Δ 2');
   assert.strictEqual(card.querySelector('.card__tracked-level').hidden, true);
   const pushTracking = (states, groups = [{ key: 'main', ticker: 'tstplace' }]) =>
     handlers['level-track:state'](null, { config: { groups }, states });
   pushTracking([{ key: 'main', status: 'idle' }]);
   assert.strictEqual(indicator.textContent, 'Уровень: ожидание');
   pushTracking([{ key: 'main', status: 'active', price: 101, activeLevel: 100, distance: 1 }]);
-  assert.strictEqual(indicator.textContent, '101.00 · 100');
+  assert.strictEqual(indicator.textContent, '101.00 · 100 · Δ 1');
   assert.strictEqual(indicator.style.color, 'rgb(22, 163, 74)');
   assert.strictEqual(indicator.title, 'main');
   pushTracking([{ key: 'main', status: 'inactive', price: 101, nearestLevel: 110, distance: 9, reason: 'No active level' }]);
-  assert.strictEqual(indicator.textContent, '101.00 · 110');
+  assert.strictEqual(indicator.textContent, '101.00 · 110 · Δ 9');
   assert.strictEqual(indicator.style.color, 'rgb(217, 119, 6)');
   assert.match(indicator.title, /main: No active level/);
   pushTracking([{ key: 'main', status: 'error', reason: 'Quote failed' }]);
@@ -140,6 +140,7 @@ async function run() {
   pushTracking([], [{ key: 'main', ticker: 'TSTPLACE', enabled: false }]);
   assert.strictEqual(indicator.textContent, 'Нет отслеживаемых уровней');
   const levelInput = placeholderCard.querySelector('input.level');
+  levelInput.focus();
   levelInput.value = '100';
   levelInput.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
   assert.strictEqual(indicator.hidden, true);
@@ -150,18 +151,21 @@ async function run() {
   const duplicate = placeholderCard.cloneNode(true);
   document.getElementById('grid').appendChild(duplicate);
   pushTracking([{ key: 'main', status: 'active', price: 105, activeLevel: 105, distance: 0 }]);
-  assert.strictEqual(indicator.textContent, '105.00 · 105');
+  assert.strictEqual(document.activeElement, levelInput);
+  assert.strictEqual(indicator.textContent, '105.00 · 105 · Δ 0');
   assert.strictEqual(duplicate.querySelector('.card__tracked-level').textContent, indicator.textContent);
   pushTracking([{ key: 'main', status: 'active', activeLevel: 105, distance: 0 }]);
-  assert.strictEqual(indicator.textContent, '— · 105');
-  pushTracking([{ key: 'main', status: 'active', price: 105, activeLevel: 105.12356789, distance: 0 }]);
-  assert.strictEqual(indicator.textContent, '105.00 · 105.124');
+  assert.strictEqual(indicator.textContent, '— · 105 · Δ —');
+  pushTracking([{ key: 'main', status: 'active', price: 105, activeLevel: 105, distance: null }]);
+  assert.strictEqual(indicator.textContent, '105.00 · 105 · Δ —');
+  pushTracking([{ key: 'main', status: 'active', price: 105, activeLevel: 105.12356789, distance: 105.12356789 - 105 }]);
+  assert.strictEqual(indicator.textContent, '105.00 · 105.124 · Δ 0.12356789');
   pushTracking([{ key: 'main', status: 'inactive', price: 105, nearestLevel: 105.12000001, distance: 0.12 }]);
-  assert.strictEqual(indicator.textContent, '105.00 · 105.12');
+  assert.strictEqual(indicator.textContent, '105.00 · 105.12 · Δ 0.12');
   pushTracking([{ key: 'main', status: 'active', price: 105.123456789, activeLevel: 105, distance: 0.123456789 }]);
-  assert.strictEqual(indicator.textContent, '105.12 · 105');
+  assert.strictEqual(indicator.textContent, '105.12 · 105 · Δ 0.12345679');
   pushTracking([{ key: 'main', status: 'inactive', price: 105.129876543, nearestLevel: 110, distance: 4.870123457 }]);
-  assert.strictEqual(indicator.textContent, '105.13 · 110');
+  assert.strictEqual(indicator.textContent, '105.13 · 110 · Δ 4.87012346');
   duplicate.remove();
   const placeholderKey = t.rowKey(placeholderRow);
   for (const status of ['closed', 'profit', 'loss']) {
@@ -359,15 +363,42 @@ async function run() {
   const updateRow2 = { cardType: 'levelOrder', ticker: 'TSTUP', event: 'levelOrder', time: 11, level: 110, stopOffsetPts: 7, provider: 'simulated', instrumentType: 'EQ' };
   t.instrumentInfo.set('TSTUP', { bid: 101, ask: 102, price: 101.5, tickSize: 0.5 });
   handlers['orders:new'](null, updateRow);
+  const updatedRisk = t.cardByKey(t.rowKey(updateRow)).querySelector('input.risk');
+  updatedRisk.focus();
   handlers['orders:new'](null, updateRow2);
   const updatedCard = t.cardByKey(t.rowKey(updateRow2));
   assert(updatedCard);
+  assert.strictEqual(updatedCard.querySelector('input.risk'), updatedRisk);
+  assert.strictEqual(document.activeElement, updatedRisk);
   assert.strictEqual(updatedCard.querySelector('.level-order-line input.level').value, '110');
   assert.strictEqual(updatedCard.querySelector('.level-order-line input.sl').value, '7');
+
+  const updatedLevel = updatedCard.querySelector('input.level');
+  updatedLevel.focus();
+  updatedLevel.value = '101.5';
+  updatedLevel.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+  updatedLevel.setSelectionRange(1, 3, 'backward');
 
   const midRow = { cardType: 'levelOrder', ticker: 'TSTMID', event: 'levelOrder', time: 12, level: 100, provider: 'simulated', instrumentType: 'EQ' };
   t.instrumentInfo.set('TSTMID', { bid: 101, tickSize: 0.5 });
   handlers['orders:new'](null, midRow);
+  assert.strictEqual(document.getElementById('grid').firstElementChild.dataset.ticker, 'TSTMID');
+  handlers['orders:new'](null, { ...updateRow2, time: 13, level: 120 });
+  assert.strictEqual(document.getElementById('grid').firstElementChild.dataset.ticker, 'TSTUP');
+  assert.strictEqual(document.activeElement, updatedLevel);
+  assert.strictEqual(updatedLevel.value, '101.5');
+  assert.deepStrictEqual([updatedLevel.selectionStart, updatedLevel.selectionEnd, updatedLevel.selectionDirection], [1, 3, 'backward']);
+
+  updatedRisk.focus();
+  updatedRisk.value = '42';
+  updatedRisk.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+  t.render();
+  assert.strictEqual(document.activeElement, updatedRisk);
+  assert.strictEqual(updatedRisk.value, '42');
+  updatedCard.querySelector('.card__close').click();
+  assert.strictEqual(t.cardByKey(t.rowKey(updateRow2)), null);
+  assert.strictEqual(document.activeElement, document.body);
+
   const midCard = t.cardByKey(t.rowKey(midRow));
   const midButtons = Array.from(midCard.querySelectorAll('button.btn'));
   assert.strictEqual(midButtons.find(b => b.dataset.kind === 'LB').disabled, true);

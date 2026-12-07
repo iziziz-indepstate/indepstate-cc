@@ -1701,7 +1701,7 @@ function migrateKey(oldKey, newKey, {preserveUi = false, nextUiPatch = null} = {
 }
 
 // ======= Rendering =======
-function render() {
+function render(updatedKey) {
   const f = (state.filter || '').trim().toLowerCase();
   let list = state.rows;
   if (f) {
@@ -1719,12 +1719,29 @@ function render() {
     return 0; // stable sort keeps original order within groups
   });
 
-  $grid.innerHTML = '';
+  const activeInput = document.activeElement;
+  const activeCard = activeInput?.matches('.level-order-line > input:enabled') ? activeInput.closest('.card') : null;
+  let activeKey = activeCard?.dataset.rowkey;
+  if (updatedKey && activeKey === updatedKey.oldKey) activeKey = updatedKey.newKey;
+  const activeIndex = activeCard?.parentNode === $grid && !cardStates.has(activeKey)
+    ? list.findIndex(row => row.cardType === 'levelOrder' && rowKey(row) === activeKey
+      && ['EQ', 'FX', 'CX'].includes(row.instrumentType || detectInstrumentType(row.ticker)))
+    : -1;
+
+  if (activeIndex === -1) {
+    $grid.innerHTML = '';
+  } else {
+    // Keep the focused input attached while rebuilding and reordering the cards.
+    for (const child of Array.from($grid.childNodes)) {
+      if (child !== activeCard) child.remove();
+    }
+  }
+
   for (let i = 0; i < list.length; i++) {
     const row = list[i];
     const key = rowKey(row);
-    const card = createCard(row, i);
-    $grid.appendChild(card);
+    const card = createCard(row, i === activeIndex ? activeCard : null);
+    if (i !== activeIndex) $grid.insertBefore(card, i < activeIndex ? activeCard : null);
     // restore reqId if order is pending
     for (const [rid, k] of pendingByReqId.entries()) {
       if (k === key) card.dataset.reqId = rid;
@@ -1733,7 +1750,7 @@ function render() {
     if (st) setCardState(key, st);
   }
   updateTrackedLevelIndicators();
-  if (state.autoscroll) {
+  if (state.autoscroll && activeIndex === -1) {
     try {
       $wrap.scrollTo({top: 0, behavior: 'smooth'});
     } catch {
@@ -1741,7 +1758,7 @@ function render() {
   }
 }
 
-function createCard(row, index) {
+function createCard(row, existingCard) {
   const key = rowKey(row);
   const instrumentType = row.instrumentType || detectInstrumentType(row.ticker); // fallback to EQ if not set
 
@@ -1749,7 +1766,8 @@ function createCard(row, index) {
   ensureInstrument(row.ticker, row.provider);
   if (instrumentType === 'OPT') ensureOptionPayoff(row);
 
-  const card = el('div', 'card');
+  const card = existingCard || el('div', 'card');
+  const existingLine = existingCard?.querySelector('.level-order-line');
   card.setAttribute('data-rowkey', key);
   card.setAttribute('data-ticker', row.ticker);
   card.setAttribute('data-instrument-type', instrumentType);
@@ -1836,13 +1854,13 @@ function createCard(row, index) {
   let body;
   switch (instrumentType) {
     case 'EQ':
-      body = row.cardType === 'levelOrder' ? createLevelOrderBody(row, key) : createEquitiesBody(row, key);
+      body = row.cardType === 'levelOrder' ? createLevelOrderBody(row, key, existingLine) : createEquitiesBody(row, key);
       break;
     case 'FX':
-      body = row.cardType === 'levelOrder' ? createLevelOrderBody(row, key) : createFxBody(row, key);
+      body = row.cardType === 'levelOrder' ? createLevelOrderBody(row, key, existingLine) : createFxBody(row, key);
       break;
     case 'CX':
-      body = row.cardType === 'levelOrder' ? createLevelOrderBody(row, key) : createCryptoBody(row, key);
+      body = row.cardType === 'levelOrder' ? createLevelOrderBody(row, key, existingLine) : createCryptoBody(row, key);
       break;
     case 'OPT':
       body = createOptionBody(row, key);
@@ -1880,9 +1898,15 @@ function createCard(row, index) {
   }
 
   // assemble
-  card.appendChild(head);
-  card.appendChild(meta);
-  card.appendChild(body.line);
+  if (existingLine) {
+    for (const child of Array.from(card.children)) {
+      if (child !== existingLine) child.remove();
+    }
+  } else {
+    card.appendChild(body.line);
+  }
+  card.insertBefore(head, body.line);
+  card.insertBefore(meta, body.line);
   if (body.extraRow) card.appendChild(body.extraRow); // Risk$ line for equities
   card.appendChild(btns);
   const note = el('div', 'card__note');
@@ -1898,7 +1922,7 @@ function createCard(row, index) {
   return card;
 }
 
-function createLevelOrderBody(row, key) {
+function createLevelOrderBody(row, key, existingLine) {
   const defaults = resolveLevelOrderDefaults(levelOrderCfg, row.ticker);
   const defaultRisk = orderCalc.defaultRiskUsd({
     symbol: row.ticker,
@@ -1917,30 +1941,26 @@ function createLevelOrderBody(row, key) {
     saved.risk = row.riskUsd != null ? String(row.riskUsd) : (defaultRisk != null ? String(defaultRisk) : '');
   }
 
-  const line = el('div', 'quad-line level-order-line');
+  const line = existingLine || el('div', 'quad-line level-order-line');
   line.style.display = 'grid';
   line.style.gridTemplateColumns = '1fr 1fr 1fr 1fr 1fr';
   line.style.alignItems = 'center';
   line.style.gap = line.style.gap || '8px';
 
-  const $level = inputNumber('Level', 'level');
-  $level.type = 'text';
-  const $risk = inputNumber('Risk $', 'risk');
-  const $stopOffset = inputNumber('Stop off', 'sl');
-  const $maxLot = inputNumber('Max lot', 'qty');
-  const $tp = inputNumber('TP pts', 'tp');
-
-  $level.value = saved.level;
-  $risk.value = saved.risk;
-  $stopOffset.value = saved.stopOffsetPts;
-  $maxLot.value = saved.maxLot;
-  $tp.value = saved.takeProfitPts;
-
-  line.appendChild($level);
-  line.appendChild($risk);
-  line.appendChild($stopOffset);
-  line.appendChild($maxLot);
-  line.appendChild($tp);
+  const field = (placeholder, cls, value, type = 'number') => {
+    const input = existingLine ? line.querySelector(`input.${cls}`) : inputNumber(placeholder, cls);
+    if (!existingLine) {
+      input.type = type;
+      line.appendChild(input);
+    }
+    if (input !== document.activeElement) input.value = value;
+    return input;
+  };
+  const $level = field('Level', 'level', saved.level, 'text');
+  const $risk = field('Risk $', 'risk', saved.risk);
+  const $stopOffset = field('Stop off', 'sl', saved.stopOffsetPts);
+  const $maxLot = field('Max lot', 'qty', saved.maxLot);
+  const $tp = field('TP pts', 'tp', saved.takeProfitPts);
 
   const persist = () => {
     uiState.set(key, {
@@ -2046,13 +2066,13 @@ function createLevelOrderBody(row, key) {
   };
 
   [$level, $risk, $stopOffset, $maxLot, $tp].forEach(inp => {
-    inp.addEventListener('input', () => {
+    inp.oninput = () => {
       if (inp === $risk) saved.riskTouched = true;
       markTouched(row.ticker);
       persist();
       body.validate();
       updateTrackedLevelIndicators();
-    });
+    };
   });
 
   return body;
@@ -3386,6 +3406,11 @@ function registerAttachedOptionRow(row) {
 }
 
 // ======= IPC wiring =======
+const trackedLevelDistanceFormat = new Intl.NumberFormat('en-US', {
+  useGrouping: false,
+  maximumFractionDigits: 8
+});
+
 function updateTrackedLevelIndicators(root = document) {
   root.querySelectorAll('.card__tracked-level').forEach(indicator => {
     const card = indicator.closest('.card');
@@ -3395,8 +3420,12 @@ function updateTrackedLevelIndicators(root = document) {
     if (indicator.hidden) return;
     const selected = selectTrackedLevel(levelTrackSnapshot, card.dataset.ticker);
     const labels = { waiting: 'Уровень: ожидание', empty: 'Нет отслеживаемых уровней', unavailable: 'Уровень недоступен' };
+    const hasPrice = Number.isFinite(selected.price);
+    const distance = hasPrice && Number.isFinite(selected.distance)
+      ? trackedLevelDistanceFormat.format(selected.distance)
+      : '—';
     indicator.textContent = selected.level != null
-      ? `${Number.isFinite(selected.price) ? selected.price.toFixed(2) : '—'} · ${Number(selected.level.toFixed(3))}`
+      ? `${hasPrice ? selected.price.toFixed(2) : '—'} · ${Number(selected.level.toFixed(3))} · Δ ${distance}`
       : labels[selected.status];
     indicator.style.color = selected.status === 'active' ? '#16a34a' : selected.status === 'inactive' ? '#d97706' : '#6b7280';
     indicator.title = [selected.key, selected.reason].filter(Boolean).join(': ');
@@ -3652,7 +3681,7 @@ ipcRenderer.on('orders:new', (_evt, row) => {
   state.rows.unshift(updated);
 
   if (state.rows.length > 500) state.rows.length = 500;
-  render();
+  render(isLevelOrderRow && oldRow.cardType === 'levelOrder' ? {oldKey, newKey} : undefined);
   registerAttachedOptionRow(updated);
 });
 

@@ -114,15 +114,15 @@ A level-order card shows:
 when `LB` or `LS` is clicked, so it uses the latest active `LevelTrack` state and quote.
 
 For `nearestTrackedLevel`, a live indicator beside the ticker shows the current LevelTrack quote
-price and selected level, in that order (for example, `6501.00 · 6500`).
-The quote price comes from the same tracking snapshot used to select the level; unavailable prices
-are shown as `—`. Displayed prices use exactly two decimal places. Displayed levels are rounded to at most three decimal places; execution
-uses the original precision.
+price, selected level, and the absolute distance between them (for example, `6501.00 · 6500 · Δ 1`).
+All three values come from the same tracking snapshot. A dash (`—`) marks an unavailable price or distance.
+The indicator displays prices with two decimal places, levels with up to three, and distance in price units with up to eight.
+Execution uses the original precision.
 When none is active, it shows the nearest known level. Green indicates an active level and amber
 an inactive level, without status text; the tooltip identifies the group and reason. Waiting, missing groups, and unavailable
 quotes have explicit labels. Disabled groups are excluded. The indicator uses background
 LevelTrack updates; execution still refreshes and validates the level on click.
-The price, level, and activity indicator is hidden for completed cards (`closed`, `profit`, `loss`).
+The indicator is hidden for completed cards (`closed`, `profit`, `loss`).
 
 Point size always follows the normal instrument tick-size resolution path. Legacy `pointSize`
 card properties are ignored.
